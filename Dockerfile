@@ -4,7 +4,7 @@
 # Builder Stage
 # =============================================================================
 # Pin the toolchain and base image identity.
-FROM golang:1.27.3-alpine3.24@sha256:b8c9b82affbbb82a020bbcf998dad2ba9516944ac7e883524642a481a9505e9c AS builder
+FROM golang:1.27.5-alpine3.24@sha256:73ccbb50bd7aee45389a12248d61e76f144a841429551fd6208201b535b09868 AS builder
 
 # Install build dependencies for CGO (required by go-sqlite3)
 # Note: go-sqlite3 bundles SQLite source, no need for sqlite-dev
@@ -44,13 +44,13 @@ RUN CGO_ENABLED=1 GOOS=linux \
 # =============================================================================
 # Using Alpine for tzdata and ca-certificates
 # Binary is fully static, no runtime libs needed
-FROM alpine:3.24.3@sha256:be2656061b536c1883c4034790e21d0a09c5aaaf51968b89368a3c0371ea2c9a
+FROM alpine:3.24.4@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf
 
 # Installations
 # - ca-certificates: HTTPS connections
 # - tzdata: timezone support for scheduler
 # - curl: healthcheck
-RUN apk add --no-cache \
+RUN apk upgrade --no-cache && apk add --no-cache \
     ca-certificates \
     tzdata \
     curl

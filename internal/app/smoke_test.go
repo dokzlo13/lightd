@@ -105,6 +105,17 @@ func (f *smokeBridge) serve(w http.ResponseWriter, r *http.Request) {
 			actions = append(actions, map[string]any{"target": map[string]any{"rid": id, "rtype": "light"}, "action": map[string]any{"on": map[string]any{"on": true}, "dimming": map[string]any{"brightness": 35}, "color_temperature": map[string]any{"mirek": 400}}})
 		}
 		data = []any{map[string]any{"id": smokeScene, "type": "scene", "group": map[string]any{"rid": smokeZone, "rtype": "zone"}, "metadata": map[string]any{"name": "Fixture warm"}, "actions": actions}}
+	case "grouped_light/" + smokeGrouped:
+		var body map[string]any
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		f.writes = append(f.writes, smokeWrite{smokeGrouped, body})
+		for _, light := range f.lights {
+			light["on"] = body["on"]
+		}
+		data = []any{map[string]any{"rid": smokeGrouped, "rtype": "grouped_light"}}
 	case "light":
 		data = []any{f.lights[smokeA], f.lights[smokeB]}
 	default:
@@ -357,6 +368,12 @@ func TestAppSyntheticHueLifecycle(t *testing.T) {
 	// Toggle reads actual group power; native brightness remains percentage.
 	smokePost(t, a, "toggle")
 	smokeWait(t, "group off", func() bool { a, _, _ := f.state(smokeA); b, _, _ := f.state(smokeB); return !a && !b })
+	f.mu.Lock()
+	last := f.writes[len(f.writes)-1]
+	f.mu.Unlock()
+	if last.ID != smokeGrouped || last.Body["on"].(map[string]any)["on"] != false || last.Body["dimming"] != nil {
+		t.Fatalf("group off carried saved appearance or used the wrong endpoint: %v", last)
+	}
 	smokePost(t, a, "toggle")
 	smokeWait(t, "group on at sixty percent", func() bool {
 		a, ab, _ := f.state(smokeA)

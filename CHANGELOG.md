@@ -1,3 +1,12 @@
+# v0.3.2
+
+- Send explicit whole-group power changes and compatible scene recalls through the bridge's native group and scene resources. A group can still deliver to individual lamps when membership or command ownership differs.
+- Send only power and the requested transition when switching a desired group off. Keep the saved appearance for its next turn-on.
+- Deliver each new explicitly enforced power intent even when the bridge still reports the requested power from before a reconnect.
+- Update the Go toolchain to 1.27.5, the network dependency and the pinned Alpine base image.
+
+Deploy this patch over v0.3.1 with the existing database and Lua configuration. No data migration is required.
+
 # v0.3.1
 
 A forward-only maintenance release for reliable Hue automation and seasonal policies.

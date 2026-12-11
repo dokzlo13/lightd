@@ -1,6 +1,6 @@
 module github.com/dokzlo13/lightd
 
-go 1.27.3
+go 1.27.5
 
 require (
 	github.com/google/uuid v1.6.0
@@ -23,7 +23,7 @@ require (
 	github.com/oapi-codegen/runtime v1.8.0 // indirect
 	github.com/stretchr/objx v0.5.3 // indirect
 	github.com/stretchr/testify v1.12.1 // indirect
-	golang.org/x/net v0.61.0 // indirect
-	golang.org/x/sys v0.49.0 // indirect
+	golang.org/x/net v0.64.0 // indirect
+	golang.org/x/sys v0.50.0 // indirect
 	gopkg.in/yaml.v3 v3.0.1 // indirect
 )

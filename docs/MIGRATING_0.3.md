@@ -2,6 +2,8 @@
 
 This is a forward-only migration. Deploy the new image, Lua script/policy and database changes together. There is no V1 compatibility backend. Keep the old image/config and an online SQLite backup for rollback; an additive SQL schema alone does not make new desired-state JSON safe for the old binary.
 
+Upgrading from v0.3.1 to v0.3.2 uses the existing SQLite schema and native resource IDs. Keep the current database, including its delivery and authority journals. The following migration steps apply to upgrades from v0.2.
+
 ## Prepare privately
 
 1. Back up SQLite using SQLite's online backup API or an equivalent consistent snapshot. A plain copy of an active WAL database is not sufficient.

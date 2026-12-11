@@ -342,6 +342,20 @@ func TestDetermineAction(t *testing.T) {
 	}
 }
 
+func TestExplicitPowerIsDeliveredWhenBridgeCacheAlreadyMatches(t *testing.T) {
+	for _, on := range []bool{false, true} {
+		desired := Desired{On: &on, PowerMode: "enforce"}
+		actual := Actual{State: State{On: &on}}
+		want := ActionTurnOff
+		if on {
+			want = ActionTurnOnWithState
+		}
+		if got := DetermineAction(desired, actual); got != want {
+			t.Errorf("enforce on=%t with matching cache: got %s, want %s", on, got, want)
+		}
+	}
+}
+
 func TestDerivePowerState(t *testing.T) {
 	tests := []struct {
 		name     string

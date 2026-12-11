@@ -178,29 +178,48 @@ func (c *Client) targetPending(ctx context.Context, id string, tokens map[string
 	return !a.Acknowledged, err
 }
 func (c *Client) targetSend(ctx context.Context, id string, tokens map[string]targetAuthority, send func() error) error {
+	_, err := c.targetsSend(ctx, []string{id}, tokens, send)
+	return err
+}
+
+// targetsSend holds the command gate across the final authority check, the HTTP
+// write and its acknowledgment. A multi-target write requires every target to
+// be pending. Otherwise the caller can still address pending members separately.
+func (c *Client) targetsSend(ctx context.Context, ids []string, tokens map[string]targetAuthority, send func() error) (bool, error) {
 	release, err := c.AcquireCommand(ctx)
 	if err != nil {
-		return err
+		return false, err
 	}
 	defer release()
-	a, err := c.checkTargetLocked(ctx, id, tokens)
-	if err != nil {
-		return err
+	targets := make([]targetAuthority, len(ids))
+	for i, id := range ids {
+		a, err := c.checkTargetLocked(ctx, id, tokens)
+		if err != nil || a.Acknowledged {
+			return false, err
+		}
+		targets[i] = a
 	}
-	if a.Acknowledged {
-		return nil
-	}
-	if err = send(); err != nil {
-		return err
+	if err := send(); err != nil {
+		return true, err
 	}
 	if c.db == nil {
-		a.Acknowledged = true
-		c.memoryAuthority[id] = a
-		return nil
+		for i, id := range ids {
+			a := targets[i]
+			a.Acknowledged = true
+			c.memoryAuthority[id] = a
+		}
+		return true, nil
 	}
-	_, err = c.db.ExecContext(ctx, `UPDATE hue_target_authority_v1 SET acknowledged=1 WHERE light_id=? AND generation=?`, id, a.Generation)
+	tx, err := c.db.BeginTx(ctx, nil)
 	if err != nil {
-		return fmt.Errorf("Hue accepted write but persisting acknowledgment failed: %w", err)
+		return true, err
 	}
-	return nil
+	defer tx.Rollback()
+	for i, id := range ids {
+		_, err = tx.ExecContext(ctx, `UPDATE hue_target_authority_v1 SET acknowledged=1 WHERE light_id=? AND generation=?`, id, targets[i].Generation)
+		if err != nil {
+			return true, fmt.Errorf("Hue accepted write but persisting acknowledgment failed: %w", err)
+		}
+	}
+	return true, tx.Commit()
 }

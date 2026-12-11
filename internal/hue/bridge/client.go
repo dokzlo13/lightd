@@ -296,32 +296,7 @@ func (c *Client) Connect(ctx context.Context) error { return c.Refresh(ctx) }
 func (c *Client) Refresh(ctx context.Context) error {
 	ctx, cancel := c.context(ctx)
 	defer cancel()
-	roomsR, err := c.api.GetRoomsWithResponse(ctx)
-	if err != nil {
-		c.record(err)
-		return err
-	}
-	rooms, err := decodeData[openhue.RoomGet](roomsR.StatusCode(), roomsR.Body)
-	if err != nil {
-		c.record(err)
-		return err
-	}
-	zonesR, err := c.api.GetZonesWithResponse(ctx)
-	if err != nil {
-		c.record(err)
-		return err
-	}
-	zones, err := decodeData[openhue.RoomGet](zonesR.StatusCode(), zonesR.Body)
-	if err != nil {
-		c.record(err)
-		return err
-	}
-	devicesR, err := c.api.GetDevicesWithResponse(ctx)
-	if err != nil {
-		c.record(err)
-		return err
-	}
-	devices, err := decodeData[openhue.DeviceGet](devicesR.StatusCode(), devicesR.Body)
+	groups, err := c.readGroups(ctx)
 	if err != nil {
 		c.record(err)
 		return err
@@ -369,57 +344,6 @@ func (c *Client) Refresh(ctx context.Context) error {
 		}
 	}
 
-	byDevice := map[string][]string{}
-	for _, d := range devices {
-		if d.Id == nil || d.Services == nil {
-			continue
-		}
-		for _, s := range *d.Services {
-			if s.Rid != nil && s.Rtype != nil && string(*s.Rtype) == "light" {
-				byDevice[*d.Id] = append(byDevice[*d.Id], *s.Rid)
-			}
-		}
-	}
-	groups := map[string]Group{}
-	for _, r := range append(rooms, zones...) {
-		if r.Id == nil {
-			continue
-		}
-		g := Group{ID: *r.Id}
-		if r.Metadata != nil && r.Metadata.Name != nil {
-			g.Name = *r.Metadata.Name
-		}
-		if r.Services != nil {
-			for _, s := range *r.Services {
-				if s.Rid != nil && s.Rtype != nil && string(*s.Rtype) == "grouped_light" {
-					g.GroupedID = *s.Rid
-				}
-			}
-		}
-		set := map[string]bool{}
-		if r.Children != nil {
-			for _, ch := range *r.Children {
-				if ch.Rid == nil || ch.Rtype == nil {
-					continue
-				}
-				if string(*ch.Rtype) == "light" {
-					set[*ch.Rid] = true
-				} else if string(*ch.Rtype) == "device" {
-					for _, id := range byDevice[*ch.Rid] {
-						set[id] = true
-					}
-				}
-			}
-		}
-		for id := range set {
-			g.Members = append(g.Members, id)
-		}
-		sort.Strings(g.Members)
-		groups[g.ID] = g
-		if g.GroupedID != "" {
-			groups[g.GroupedID] = g
-		}
-	}
 	sc := map[string]Scene{}
 	for _, s := range scenes {
 		if s.Id == nil || s.Group == nil || s.Group.Rid == nil {
@@ -495,6 +419,85 @@ func (c *Client) Refresh(ctx context.Context) error {
 	c.record(nil)
 	return nil
 }
+func (c *Client) readGroups(ctx context.Context) (map[string]Group, error) {
+	roomsR, err := c.api.GetRoomsWithResponse(ctx)
+	if err != nil {
+		return nil, err
+	}
+	rooms, err := decodeData[openhue.RoomGet](roomsR.StatusCode(), roomsR.Body)
+	if err != nil {
+		return nil, err
+	}
+	zonesR, err := c.api.GetZonesWithResponse(ctx)
+	if err != nil {
+		return nil, err
+	}
+	zones, err := decodeData[openhue.RoomGet](zonesR.StatusCode(), zonesR.Body)
+	if err != nil {
+		return nil, err
+	}
+	devicesR, err := c.api.GetDevicesWithResponse(ctx)
+	if err != nil {
+		return nil, err
+	}
+	devices, err := decodeData[openhue.DeviceGet](devicesR.StatusCode(), devicesR.Body)
+	if err != nil {
+		return nil, err
+	}
+	byDevice := map[string][]string{}
+	for _, d := range devices {
+		if d.Id == nil || d.Services == nil {
+			continue
+		}
+		for _, s := range *d.Services {
+			if s.Rid != nil && s.Rtype != nil && string(*s.Rtype) == "light" {
+				byDevice[*d.Id] = append(byDevice[*d.Id], *s.Rid)
+			}
+		}
+	}
+	groups := map[string]Group{}
+	for _, r := range append(rooms, zones...) {
+		if r.Id == nil {
+			continue
+		}
+		g := Group{ID: *r.Id}
+		if r.Metadata != nil && r.Metadata.Name != nil {
+			g.Name = *r.Metadata.Name
+		}
+		if r.Services != nil {
+			for _, s := range *r.Services {
+				if s.Rid != nil && s.Rtype != nil && string(*s.Rtype) == "grouped_light" {
+					g.GroupedID = *s.Rid
+				}
+			}
+		}
+		set := map[string]bool{}
+		if r.Children != nil {
+			for _, ch := range *r.Children {
+				if ch.Rid == nil || ch.Rtype == nil {
+					continue
+				}
+				if string(*ch.Rtype) == "light" {
+					set[*ch.Rid] = true
+				} else if string(*ch.Rtype) == "device" {
+					for _, id := range byDevice[*ch.Rid] {
+						set[id] = true
+					}
+				}
+			}
+		}
+		for id := range set {
+			g.Members = append(g.Members, id)
+		}
+		sort.Strings(g.Members)
+		groups[g.ID] = g
+		if g.GroupedID != "" {
+			groups[g.GroupedID] = g
+		}
+	}
+	return groups, nil
+}
+
 func (c *Client) Group(ctx context.Context, id string) (Group, error) {
 	g, err := c.group(id)
 	if err != nil {
@@ -631,17 +634,17 @@ func (c *Client) ClearAuthority() error {
 	return err
 }
 
-func checkWrite(status int, body []byte, id string) error {
+func checkWrite(status int, body []byte, kind, id string) error {
 	resources, err := decodeData[openhue.ResourceIdentifier](status, body)
 	if err != nil {
 		return err
 	}
 	for _, r := range resources {
-		if r.Rid != nil && *r.Rid == id && r.Rtype != nil && string(*r.Rtype) == "light" {
+		if r.Rid != nil && *r.Rid == id && r.Rtype != nil && string(*r.Rtype) == kind {
 			return nil
 		}
 	}
-	return fmt.Errorf("Hue write response did not acknowledge the requested light")
+	return fmt.Errorf("Hue write response did not acknowledge %s %s", kind, id)
 }
 
 type boundedDoer struct{ client *http.Client }

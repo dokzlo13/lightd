@@ -51,6 +51,15 @@ func DetermineAction(desired Desired, actual Actual) Action {
 	if desired.PowerMode == "next_on" {
 		return ActionNone
 	}
+	// A newly published explicit power intent must reach the bridge once.
+	// Its cached state can still describe the lamp before a mains interruption.
+	// The delivery journal and target authority suppress successful replays.
+	if desired.PowerMode == "enforce" && desired.On != nil {
+		if !*desired.On {
+			return ActionTurnOff
+		}
+		return ActionTurnOnWithState
+	}
 	currentPower := derivePowerState(actual)
 
 	switch currentPower {

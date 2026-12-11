@@ -47,7 +47,7 @@ Create a private `.env` containing `HUE_BRIDGE` and `HUE_TOKEN`, and a `lightd.l
 ```yaml
 services:
   lightd:
-    image: ghcr.io/dokzlo13/lightd:0.3.1
+    image: ghcr.io/dokzlo13/lightd:0.3.2
     restart: unless-stopped
     env_file: .env
     environment:
@@ -99,7 +99,7 @@ Default action execution is bounded to 30 seconds, Hue requests to five seconds 
 
 ## Build, test and release
 
-Go 1.27.3 and a C compiler are required for the bundled SQLite driver.
+Go 1.27.5 and a C compiler are required for the bundled SQLite driver.
 
 ```sh
 ./scripts/check.sh

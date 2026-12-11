@@ -29,21 +29,25 @@ type write struct {
 	Body map[string]any
 }
 type fixture struct {
-	putEntered chan struct{}
-	putRelease chan struct{}
-	blockOnce  sync.Once
-	mu         sync.Mutex
-	server     *httptest.Server
-	lights     map[string]map[string]any
-	writes     []write
-	failID     string
-	status     int
-	slow       bool
+	groupMembers []string
+	sceneMembers []string
+	rejectNative bool
+	deletedScene bool
+	putEntered   chan struct{}
+	putRelease   chan struct{}
+	blockOnce    sync.Once
+	mu           sync.Mutex
+	server       *httptest.Server
+	lights       map[string]map[string]any
+	writes       []write
+	failID       string
+	status       int
+	slow         bool
 }
 
 func newFixture(t *testing.T) *fixture {
 	t.Helper()
-	f := &fixture{lights: map[string]map[string]any{}}
+	f := &fixture{lights: map[string]map[string]any{}, groupMembers: []string{lightA, lightB}, sceneMembers: []string{lightA, lightB}}
 	for _, id := range []string{lightA, lightB} {
 		f.lights[id] = map[string]any{"id": id, "on": map[string]any{"on": true}, "dimming": map[string]any{"brightness": 70}, "color_temperature": map[string]any{"mirek": 250, "mirek_valid": true, "mirek_schema": map[string]any{"mirek_minimum": 160, "mirek_maximum": 450}}, "effects": map[string]any{"effect_values": []string{"no_effect", "candle"}, "status": "no_effect"}, "signaling": map[string]any{"signal_values": []string{"on_off", "no_signal"}}}
 	}
@@ -71,18 +75,43 @@ func (f *fixture) serve(w http.ResponseWriter, r *http.Request) {
 		path = ""
 	}
 	var data any
+	if r.Method == http.MethodPut && (path == "grouped_light/"+groupedID || path == "scene/"+sceneID) {
+		kind, id, _ := strings.Cut(path, "/")
+		var body map[string]any
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		f.writes = append(f.writes, write{id, body})
+		messages := []any{}
+		if f.rejectNative {
+			w.WriteHeader(http.StatusMultiStatus)
+			messages = append(messages, map[string]string{"description": "temporary communication issue"})
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"data": []any{map[string]string{"rid": id, "rtype": kind}}, "errors": messages})
+		return
+	}
 	switch path {
 	case "room":
 		data = []any{}
 	case "zone":
-		data = []any{map[string]any{"id": zoneID, "metadata": map[string]any{"name": "Test zone"}, "services": []any{map[string]any{"rid": groupedID, "rtype": "grouped_light"}}, "children": []any{map[string]any{"rid": lightA, "rtype": "light"}, map[string]any{"rid": lightB, "rtype": "light"}}}}
+		children := []any{}
+		for _, id := range f.groupMembers {
+			children = append(children, map[string]any{"rid": id, "rtype": "light"})
+		}
+		data = []any{map[string]any{"id": zoneID, "metadata": map[string]any{"name": "Test zone"}, "services": []any{map[string]any{"rid": groupedID, "rtype": "grouped_light"}}, "children": children}}
 	case "":
 		data = []any{map[string]any{"type": "some_future_resource", "status": map[string]any{"active": true}}}
 	case "device":
 		data = []any{}
-	case "scene":
+	case "scene", "scene/" + sceneID:
+		if f.deletedScene {
+			w.WriteHeader(http.StatusNotFound)
+			fmt.Fprint(w, `{"data":[],"errors":[{"description":"fixture scene missing"}]}`)
+			return
+		}
 		actions := []any{}
-		for _, id := range []string{lightA, lightB} {
+		for _, id := range f.sceneMembers {
 			actions = append(actions, map[string]any{"target": map[string]any{"rid": id, "rtype": "light"}, "action": map[string]any{"on": map[string]any{"on": true}, "dimming": map[string]any{"brightness": 35}, "color_temperature": map[string]any{"mirek": 400}}})
 		}
 		data = []any{map[string]any{"id": sceneID, "group": map[string]any{"rid": zoneID, "rtype": "zone"}, "metadata": map[string]any{"name": "Relax"}, "actions": actions}}
@@ -374,7 +403,7 @@ func TestCancellationWhileCommandGateIsOccupied(t *testing.T) {
 }
 func TestWriteRequiresSpecificAcknowledgment(t *testing.T) {
 	for _, body := range []string{`{"data":[],"errors":[]}`, `{"data":{},"errors":[]}`, `{"data":[{"rid":"wrong","rtype":"light"}],"errors":[]}`} {
-		if err := checkWrite(200, []byte(body), lightA); err == nil {
+		if err := checkWrite(200, []byte(body), "light", lightA); err == nil {
 			t.Fatalf("accepted malformed ack: %s", body)
 		}
 	}

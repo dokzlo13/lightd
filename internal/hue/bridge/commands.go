@@ -33,7 +33,7 @@ func (c *Client) ApplyLight(ctx context.Context, id string, s State) error {
 	if err := ValidateID(id); err != nil {
 		return err
 	}
-	return c.apply(ctx, map[string]State{id: s})
+	return c.apply(ctx, map[string]State{id: s}, nil)
 }
 func (c *Client) ApplyGroup(ctx context.Context, id string, s State, sceneName string) error {
 	if err := s.Validate(); err != nil {
@@ -44,6 +44,7 @@ func (c *Client) ApplyGroup(ctx context.Context, id string, s State, sceneName s
 		return err
 	}
 	plans := map[string]State{}
+	var native *groupCommand
 	if sceneName != "" {
 		scene, err := c.ResolveScene(id, sceneName)
 		if err != nil {
@@ -65,17 +66,23 @@ func (c *Client) ApplyGroup(ctx context.Context, id string, s State, sceneName s
 			}
 			plans[id] = p
 		}
+		if s.On != nil && *s.On && !s.HasAppearance() && s.PowerMode != "next_on" && len(plans) == len(g.Members) {
+			native = &groupCommand{group: g, state: s, sceneID: scene.ID}
+		}
 		if len(plans) == 0 {
 			return fmt.Errorf("scene has no applicable light actions")
 		}
 	} else {
+		if s.On != nil && !s.HasAppearance() && s.PowerMode != "next_on" && g.GroupedID != "" && len(g.Members) > 0 {
+			native = &groupCommand{group: g, state: s}
+		}
 		for _, id := range g.Members {
 			plans[id] = s
 		}
 	}
-	return c.apply(ctx, plans)
+	return c.apply(ctx, plans, native)
 }
-func (c *Client) apply(ctx context.Context, plans map[string]State) error {
+func (c *Client) apply(ctx context.Context, plans map[string]State, native *groupCommand) error {
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -96,6 +103,13 @@ func (c *Client) apply(ctx context.Context, plans map[string]State) error {
 		tokens, err = c.admitDirect(ctx, ids)
 		if err != nil {
 			return fmt.Errorf("persist manual authority: %w", err)
+		}
+	}
+	if native != nil {
+		sent, err := c.tryGroupCommand(ctx, *native, ids, tokens)
+		if sent || err != nil {
+			c.record(err)
+			return err
 		}
 	}
 	var errs []error
@@ -229,7 +243,7 @@ func (c *Client) putLight(ctx context.Context, id string, s State) error {
 	if err != nil {
 		return err
 	}
-	return checkWrite(r.StatusCode(), r.Body, id)
+	return checkWrite(r.StatusCode(), r.Body, "light", id)
 }
 
 // Snapshot captures each member independently. Restore applies appearance only
@@ -263,7 +277,7 @@ func (c *Client) Restore(ctx context.Context, s Snapshot, restorePower bool) err
 		}
 		plans[id] = p
 	}
-	return c.apply(ctx, plans)
+	return c.apply(ctx, plans, nil)
 }
 
 // Signal invokes supported native signaling. It is a direct event, never
@@ -312,7 +326,7 @@ func (c *Client) Signal(ctx context.Context, kind, id, signal string, duration i
 			if err != nil {
 				return err
 			}
-			return checkWrite(r.StatusCode(), r.Body, id)
+			return checkWrite(r.StatusCode(), r.Body, "light", id)
 		})
 		if err != nil {
 			errs = append(errs, err)

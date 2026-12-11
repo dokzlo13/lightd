@@ -92,7 +92,12 @@ func (r *Resource) ReconcileStep(ctx context.Context) (done bool, err error) {
 // executeAction executes the determined action.
 func (r *Resource) executeAction(ctx context.Context, action Action) (bool, error) {
 	ctx = bridge.WithDesired(ctx, "group", r.groupID, r.desiredVersion)
-	err := r.applier.ApplyDesired(ctx, r.groupID, r.desired)
+	desired := r.desired
+	if action == ActionTurnOff {
+		// Keep the saved appearance for the next turn-on. A power-off command targets the whole group.
+		desired = Desired{State: State{On: desired.On, Duration: desired.Duration, PowerMode: desired.PowerMode}}
+	}
+	err := r.applier.ApplyDesired(ctx, r.groupID, desired)
 	return err == nil, err
 }
 
