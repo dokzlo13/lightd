@@ -4,6 +4,7 @@ import (
 	"context"
 	"github.com/dokzlo13/lightd/internal/actions"
 	"github.com/dokzlo13/lightd/internal/hue"
+	"github.com/dokzlo13/lightd/internal/hue/bridge"
 	"github.com/dokzlo13/lightd/internal/storage"
 	lua "github.com/yuin/gopher-lua"
 	"path/filepath"
@@ -13,6 +14,11 @@ import (
 const fixtureGroup = "11111111-1111-4111-8111-111111111111"
 
 func actionFixture(t *testing.T) (*lua.LState, *actions.Invoker, *hue.StoreRegistry, *storage.DB) {
+	t.Helper()
+	return actionFixtureWithBridge(t, nil)
+}
+
+func actionFixtureWithBridge(t *testing.T, client *bridge.Client) (*lua.LState, *actions.Invoker, *hue.StoreRegistry, *storage.DB) {
 	t.Helper()
 	db, e := storage.Open(filepath.Join(t.TempDir(), "test.db"))
 	if e != nil {
@@ -24,7 +30,12 @@ func actionFixture(t *testing.T) (*lua.LState, *actions.Invoker, *hue.StoreRegis
 	r := actions.NewRegistry()
 	stores := hue.NewStoreRegistry(storage.NewStore(db.DB))
 	i := actions.NewInvoker(r, storage.NewLedger(db.DB), func(ctx context.Context) *actions.Context { return actions.NewContext(ctx, nil, nil, nil, nil) })
-	m := NewActionModule(r, nil, stores, nil)
+	if client != nil {
+		if err := client.SetDB(db.DB); err != nil {
+			t.Fatal(err)
+		}
+	}
+	m := NewActionModule(r, client, stores, nil)
 	m.SetInvoker(i)
 	L.PreloadModule("action", m.Loader)
 	return L, i, stores, db

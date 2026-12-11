@@ -1,3 +1,10 @@
+# v0.3.3
+
+- Apply one member’s settings from a group scene with `ctx.desired:light(light_id):set_scene(group_id, scene_name_or_uuid)`. Use `:on()` to restore power and appearance, or `:preserve_power()` to apply the appearance when the lamp is on. Other group members retain their state.
+- Resolve status-only Zigbee connectivity updates through the bridge catalog so reconnect actions can use the current reachability of peer lamps.
+
+This release uses the existing v0.3.1 and v0.3.2 database and configuration.
+
 # v0.3.2
 
 - Send explicit whole-group power changes and compatible scene recalls through the bridge's native group and scene resources. A group can still deliver to individual lamps when membership or command ownership differs.

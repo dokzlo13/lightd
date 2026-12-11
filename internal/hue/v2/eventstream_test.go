@@ -100,3 +100,25 @@ func TestSSEIncompleteFinalBlockIsDiscarded(t *testing.T) {
 		t.Fatal("unterminated final SSE block became a lighting action")
 	}
 }
+
+func TestConnectivityPublishesStatusWithResolvedOwner(t *testing.T) {
+	c, err := bridge.NewWithHTTP("http://fixture.invalid", "fixture", http.DefaultClient, time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	es := NewEventStreamWithConfig(c, EventStreamConfig{})
+	bus := events.NewBusWithConfig(1, 8)
+	defer bus.Close(context.Background())
+	received := make(chan events.Event, 2)
+	bus.Subscribe(events.EventTypeConnectivity, func(e events.Event) { received <- e })
+	es.processEvent(`[{"type":"update","data":[{"type":"zigbee_connectivity","id":"link","owner":{"rid":"lamp-device"}}]}]`, bus)
+	es.processEvent(`[{"type":"update","data":[{"type":"zigbee_connectivity","id":"link","status":"connected"}]}]`, bus)
+	select {
+	case event := <-received:
+		if event.Data["status"] != "connected" || event.Data["owner_id"] != "lamp-device" || event.Data["device_id"] != "link" {
+			t.Fatal(event.Data)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("missing status-only connectivity update")
+	}
+}

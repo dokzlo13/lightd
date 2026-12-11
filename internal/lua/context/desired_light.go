@@ -36,6 +36,7 @@ var lightBuilderMethods = map[string]lua.LGFunction{
 	"preserve_power": lightBuilderPreservePower,
 	"next_on":        lightBuilderNextOn,
 	"clear_scene":    lightBuilderClearScene,
+	"set_scene":      lightBuilderSetScene,
 
 	"set_color": lightBuilderSetColorXY,
 	"set_ct":    lightBuilderSetCt,
@@ -279,6 +280,33 @@ func lightBuilderNextOn(L *lua.LState) int {
 	L.Push(ud)
 	return 1
 }
+
+// lightBuilderSetScene replaces the light's appearance with its own scene action.
+// Power and transition remain properties of the light's desired frame.
+func lightBuilderSetScene(L *lua.LState) int {
+	b, ud := checkLightBuilder(L)
+	groupID, scene := L.CheckString(2), L.CheckString(3)
+	if b.module.bridge == nil {
+		L.RaiseError("Hue scene catalog unavailable")
+		return 0
+	}
+	member, err := b.module.bridge.SceneMember(L.Context(), groupID, scene, b.lightID)
+	if err != nil {
+		L.RaiseError("set light scene: %s", err)
+		return 0
+	}
+	b.state = light.Desired{
+		On: b.state.On, Brightness: member.Brightness, Ct: member.Ct, Xy: member.Xy,
+		Effect: member.Effect, Gradient: member.Gradient,
+	}
+	delete(b.extra, "brightness")
+	// Flush clears the stored fields first, then overlays the new sparse patch.
+	b.clear = append(b.clear, "brightness", "ct", "xy", "effect", "gradient", "colormode", "bri", "hue", "sat", "alert", "scene_name")
+	b.module.markLightPending(b)
+	L.Push(ud)
+	return 1
+}
+
 func lightBuilderClearScene(L *lua.LState) int {
 	b, ud := checkLightBuilder(L)
 	b.clear = append(b.clear, "scene_name")

@@ -30,6 +30,10 @@ const (
 	smokeScene   = "30000000-0000-4000-8000-000000000001"
 	smokeButton  = "40000000-0000-4000-8000-000000000001"
 	smokeRotary  = "40000000-0000-4000-8000-000000000002"
+	smokeZigbeeA = "50000000-0000-4000-8000-000000000001"
+	smokeZigbeeB = "50000000-0000-4000-8000-000000000002"
+	smokeDeviceA = "60000000-0000-4000-8000-000000000001"
+	smokeDeviceB = "60000000-0000-4000-8000-000000000002"
 	smokeToken   = "fixture-token-not-a-real-credential"
 )
 
@@ -50,9 +54,10 @@ type smokeBridge struct {
 func newSmokeBridge(t *testing.T) *smokeBridge {
 	t.Helper()
 	f := &smokeBridge{lights: map[string]map[string]any{}, events: make(chan string, 8)}
-	for _, id := range []string{smokeA, smokeB} {
+	for id, device := range map[string]string{smokeA: smokeDeviceA, smokeB: smokeDeviceB} {
 		f.lights[id] = map[string]any{
-			"id": id, "type": "light", "metadata": map[string]any{"name": "Fixture lamp"},
+			"owner": map[string]any{"rid": device, "rtype": "device"},
+			"id":    id, "type": "light", "metadata": map[string]any{"name": "Fixture lamp"},
 			"on": map[string]any{"on": id == smokeA}, "dimming": map[string]any{"brightness": 70.0},
 			"color_temperature": map[string]any{"mirek": 250.0, "mirek_valid": true, "mirek_schema": map[string]any{"mirek_minimum": 160, "mirek_maximum": 450}},
 			"effects":           map[string]any{"status": "no_effect", "effect_values": []string{"no_effect", "candle"}},
@@ -98,11 +103,18 @@ func (f *smokeBridge) serve(w http.ResponseWriter, r *http.Request) {
 	case "zone":
 		data = []any{map[string]any{"id": smokeZone, "type": "zone", "metadata": map[string]any{"name": "Fixture zone"}, "services": []any{map[string]any{"rid": smokeGrouped, "rtype": "grouped_light"}}, "children": []any{map[string]any{"rid": smokeA, "rtype": "light"}, map[string]any{"rid": smokeB, "rtype": "light"}}}}
 	case "":
-		data = []any{}
+		data = []any{
+			map[string]any{"id": smokeZigbeeA, "type": "zigbee_connectivity", "owner": map[string]any{"rid": smokeDeviceA, "rtype": "device"}, "status": "connected"},
+			map[string]any{"id": smokeZigbeeB, "type": "zigbee_connectivity", "owner": map[string]any{"rid": smokeDeviceB, "rtype": "device"}, "status": "connected"},
+		}
 	case "scene":
 		actions := []any{}
 		for _, id := range []string{smokeA, smokeB} {
-			actions = append(actions, map[string]any{"target": map[string]any{"rid": id, "rtype": "light"}, "action": map[string]any{"on": map[string]any{"on": true}, "dimming": map[string]any{"brightness": 35}, "color_temperature": map[string]any{"mirek": 400}}})
+			bri, ct := 35, 400
+			if id == smokeB {
+				bri, ct = 46, 370
+			}
+			actions = append(actions, map[string]any{"target": map[string]any{"rid": id, "rtype": "light"}, "action": map[string]any{"on": map[string]any{"on": true}, "dimming": map[string]any{"brightness": bri}, "color_temperature": map[string]any{"mirek": ct}}})
 		}
 		data = []any{map[string]any{"id": smokeScene, "type": "scene", "group": map[string]any{"rid": smokeZone, "rtype": "zone"}, "metadata": map[string]any{"name": "Fixture warm"}, "actions": actions}}
 	case "grouped_light/" + smokeGrouped:
@@ -112,8 +124,9 @@ func (f *smokeBridge) serve(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		f.writes = append(f.writes, smokeWrite{smokeGrouped, body})
+		power := body["on"].(map[string]any)["on"]
 		for _, light := range f.lights {
-			light["on"] = body["on"]
+			light["on"] = map[string]any{"on": power}
 		}
 		data = []any{map[string]any{"rid": smokeGrouped, "rtype": "grouped_light"}}
 	case "light":
@@ -210,6 +223,16 @@ action.define("rotary",function(ctx,args)
  light:set_brightness(light:get_brightness()+args.steps)
  kv:store("rotary_steps",args.steps)
 end)
+action.define("rejoin",function(ctx,args)
+ local peer=assert(hue.light(args.peer)):get_state()
+ local returning=ctx.desired:light(args.light)
+ if peer.reachable and peer.state.on then
+   returning:on():set_scene(args.group,args.scene)
+ else
+   returning:off()
+ end
+end)
+sse.connectivity(%q,"connected","rejoin",{light=%q,peer=light_id,group=group_id,scene=scene_id})
 sse.button(button_id,"short_release","button_old",{})
 sse.rotary(rotary_id,"rotary",{})
 for _,name in ipairs({"scene","toggle","parent_mode","desired_ct","manual","restore"})do webhook.define("POST","/"..name,name,{})end
@@ -232,7 +255,7 @@ func smokePorts(t *testing.T) (int, int) {
 func smokeConfig(t *testing.T, f *smokeBridge, dir string) *config.Config {
 	t.Helper()
 	script := filepath.Join(dir, "fixture.lua")
-	if e := os.WriteFile(script, []byte(fmt.Sprintf(smokeLua, smokeZone, smokeA, smokeScene, smokeButton, smokeRotary)), 0600); e != nil {
+	if e := os.WriteFile(script, []byte(fmt.Sprintf(smokeLua, smokeZone, smokeA, smokeScene, smokeButton, smokeRotary, smokeZigbeeB, smokeB)), 0600); e != nil {
 		t.Fatal(e)
 	}
 	health, webhook := smokePorts(t)
@@ -423,6 +446,28 @@ func TestAppSyntheticHueLifecycle(t *testing.T) {
 	_, briA, _ = f.state(smokeA)
 	if briA != 20 {
 		t.Fatalf("native rotary brightness=%v", briA)
+	}
+
+	// Hue may omit owner from a status-only connectivity frame. A stale on
+	// reading for an unreachable peer must not turn a returning lamp on.
+	connectivity := func(frame, id, status string) {
+		f.event(t, frame, map[string]any{"type": "zigbee_connectivity", "id": id, "status": status})
+	}
+	beforeRejoin := f.writeCount()
+	connectivity("peer-lost", smokeZigbeeA, "connectivity_issue")
+	connectivity("first-rejoin", smokeZigbeeB, "connected")
+	smokeWait(t, "returning lamp follows off peers", func() bool {
+		on, _, _ := f.state(smokeB)
+		return !on && f.writeCount() == beforeRejoin+1
+	})
+	connectivity("peer-connected", smokeZigbeeA, "connected")
+	connectivity("second-rejoin", smokeZigbeeB, "connected")
+	smokeWait(t, "returning lamp recovers its scene appearance", func() bool {
+		on, b, ct := f.state(smokeB)
+		return on && b == 46 && ct == 370 && f.writeCount() == beforeRejoin+2
+	})
+	if on, b, _ := f.state(smokeA); !on || b != 20 {
+		t.Fatalf("rejoin disturbed peer: on=%t brightness=%v", on, b)
 	}
 
 	if e = a.Stop(); e != nil {

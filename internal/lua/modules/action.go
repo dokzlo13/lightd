@@ -30,7 +30,7 @@ func NewActionModule(registry *actions.Registry, bridgeClient *bridge.Client, st
 	}
 	actual := group.NewActualProvider(bridgeClient)
 	m.newFrame = func() (*luactx.Builder, *luactx.DesiredModule) {
-		desired := luactx.NewDesiredModule(stores.Groups(), stores.Lights())
+		desired := luactx.NewDesiredModule(stores.Groups(), stores.Lights(), bridgeClient)
 		desired.SetActualProviders(actual, light.NewActualProvider(bridgeClient))
 		if bridgeClient != nil {
 			desired.SetCommitHooks(bridgeClient.AcquireCommand, bridgeClient.RecordDesiredTx)

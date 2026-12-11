@@ -21,6 +21,7 @@ import (
 //	ctx.desired:light("UUID"):on():set_brightness(100)
 //	ctx:reconcile()  -- flushes pending and triggers reconciler
 type DesiredModule struct {
+	bridge     *bridge.Client
 	groupStore *storage.TypedStore[group.Desired]
 	lightStore *storage.TypedStore[light.Desired]
 
@@ -41,8 +42,10 @@ type DesiredModule struct {
 func NewDesiredModule(
 	groupStore *storage.TypedStore[group.Desired],
 	lightStore *storage.TypedStore[light.Desired],
+	client *bridge.Client,
 ) *DesiredModule {
 	return &DesiredModule{
+		bridge:        client,
 		groupStore:    groupStore,
 		lightStore:    lightStore,
 		pendingGroups: make(map[string]*GroupDesiredBuilder),

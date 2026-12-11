@@ -139,6 +139,41 @@ end)
 
 An action's desired patches and successful outcome commit atomically on return. Repeated handles accumulate into one resource patch. Each nested action owns a separate frame. An error discards only that action's uncommitted patches. `ctx:reconcile()` commits a checkpoint immediately; `ctx:force_reconcile()` explicitly reasserts stored intent.
 
+### Restoring a returning lamp
+
+This example watches Zigbee reconnects for one managed zone. Any reachable, powered-on peer selects the zone’s current scene. When all peers are off or unreachable, the returning lamp turns off. The automation’s scene-selection action stores the current scene name or UUID in the `scenes` bucket under the zone ID.
+
+```lua
+local hue = require("hue")
+local action = require("action")
+local sse = require("events.sse")
+local scenes = require("kv"):bucket("scenes", {persistent = true})
+local zone_id = "10000000-0000-4000-8000-000000000001"  -- synthetic
+
+action.define("restore_member", function(ctx, args)
+    if not args.owner_id or args.owner_id == "" then return end
+    local zone = assert(hue.group(zone_id))
+    local returning, peer_on = {}, false
+    for _, id in ipairs(zone:members()) do
+        local lamp = assert(hue.light(id)):get_state()
+        if lamp.owner_id == args.owner_id then
+            table.insert(returning, id)
+        elseif lamp.reachable and lamp.state.on then
+            peer_on = true
+        end
+    end
+    for _, id in ipairs(returning) do
+        local desired = ctx.desired:light(id)
+        if peer_on then
+            desired:on():set_scene(zone_id, assert(scenes:get(zone_id)))
+        else
+            desired:off()
+        end
+    end
+end)
+sse.connectivity("*", "connected", "restore_member", {})
+```
+
 ### How Reconciliation Works
 
 Persistent per-member authority orders overlapping direct and desired commands. Failed absolute intent retries with bounded backoff and expiry; acknowledged/superseded members are skipped, including after restart. Ordinary periodic checks do not silently enforce physical drift. Imported historical rows are not automatically enacted. See the native API reference for power modes, retry limits and diagnostics.
@@ -1013,4 +1048,4 @@ See the complete [native module/object reference](docs/HUE_API.md). Factories ar
 
 ### ctx.desired:group / ctx.desired:light
 
-Builders support `on`, `off`, `toggle`, `preserve_power`, `next_on`, `set_brightness`, `set_color`, `set_hsv`, `set_ct`, `set_transition` and group `set_scene`/`clear_scene`. Use native UUIDs and units. See [desired state and ownership](docs/HUE_API.md#desired-state-and-ownership) for commit, mode replacement and power semantics.
+Builders support `on`, `off`, `toggle`, `preserve_power`, `next_on`, `set_brightness`, `set_color`, `set_hsv`, `set_ct`, `set_transition` and group `set_scene`/`clear_scene`. The light builder accepts `set_scene(group_id, scene_name_or_uuid)` to copy one lamp’s appearance from a scene. Use native UUIDs and units. See [desired state and ownership](docs/HUE_API.md#desired-state-and-ownership) for commit, mode replacement and power semantics.

@@ -13,6 +13,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -34,6 +35,7 @@ type Client struct {
 	commandGate          chan struct{}
 	memoryAuthority      map[string]targetAuthority
 	connectivity         map[string]bool
+	connectivityOwners   map[string]string
 	api                  *openhue.ClientWithResponses
 	http                 *http.Client
 	base, address, token string
@@ -322,6 +324,7 @@ func (c *Client) Refresh(ctx context.Context) error {
 		return err
 	}
 	connectivity := map[string]bool{}
+	owners := map[string]string{}
 	for _, raw := range resources {
 		var header struct {
 			Type string `json:"type"`
@@ -333,6 +336,7 @@ func (c *Client) Refresh(ctx context.Context) error {
 			continue
 		}
 		var conn struct {
+			ID     string                      `json:"id"`
 			Owner  *openhue.ResourceIdentifier `json:"owner"`
 			Status string                      `json:"status"`
 		}
@@ -340,7 +344,12 @@ func (c *Client) Refresh(ctx context.Context) error {
 			return fmt.Errorf("invalid zigbee connectivity resource: %w", err)
 		}
 		if conn.Owner != nil && conn.Owner.Rid != nil {
-			connectivity[*conn.Owner.Rid] = conn.Status == "connected"
+			if conn.ID != "" {
+				owners[conn.ID] = *conn.Owner.Rid
+			}
+			if conn.Status != "" {
+				connectivity[*conn.Owner.Rid] = conn.Status == "connected"
+			}
 		}
 	}
 
@@ -355,7 +364,7 @@ func (c *Client) Refresh(ctx context.Context) error {
 		}
 		if s.Actions != nil {
 			for _, a := range *s.Actions {
-				if a.Target == nil || a.Target.Rid == nil || a.Action == nil {
+				if a.Target == nil || a.Target.Rid == nil || a.Target.Rtype == nil || *a.Target.Rtype != "light" || a.Action == nil {
 					continue
 				}
 				p := State{}
@@ -376,6 +385,12 @@ func (c *Client) Refresh(ctx context.Context) error {
 				}
 				if a.Action.Effects != nil && a.Action.Effects.Effect != nil {
 					p.Effect = string(*a.Action.Effects.Effect)
+				}
+				if _, exists := v.Members[*a.Target.Rid]; exists {
+					if v.ambiguousMembers == nil {
+						v.ambiguousMembers = make(map[string]bool)
+					}
+					v.ambiguousMembers[*a.Target.Rid] = true
 				}
 				v.Members[*a.Target.Rid] = p
 			}
@@ -414,6 +429,7 @@ func (c *Client) Refresh(ctx context.Context) error {
 	c.mu.Lock()
 	c.groups = groups
 	c.connectivity = connectivity
+	c.connectivityOwners = owners
 	c.scenes = sc
 	c.mu.Unlock()
 	c.record(nil)
@@ -589,6 +605,30 @@ func (c *Client) ResolveScene(groupID, scene string) (Scene, error) {
 	return matches[0], nil
 }
 
+// SceneMember resolves an appearance from the catalog and verifies that the light
+// still belongs to the group before a single-light intent takes authority.
+func (c *Client) SceneMember(ctx context.Context, groupID, sceneName, lightID string) (State, error) {
+	scene, err := c.ResolveScene(groupID, sceneName)
+	if err != nil {
+		return State{}, err
+	}
+	member, ok := scene.Members[lightID]
+	if !ok || scene.ambiguousMembers[lightID] {
+		return State{}, fmt.Errorf("scene %q must have exactly one action for light %s", sceneName, lightID)
+	}
+	ctx, cancel := c.context(ctx)
+	defer cancel()
+	groups, err := c.readGroups(ctx)
+	if err != nil {
+		return State{}, err
+	}
+	g := groups[groupID]
+	if g.ID != scene.GroupID || !slices.Contains(g.Members, lightID) {
+		return State{}, fmt.Errorf("light %s is outside group %s", lightID, groupID)
+	}
+	return member, nil
+}
+
 func rawGradients(body []byte) map[string]json.RawMessage {
 	var env struct {
 		Data []struct {
@@ -615,16 +655,26 @@ func (c *Client) withConnectivity(l Light) Light {
 	}
 	return l
 }
-func (c *Client) UpdateConnectivity(owner, status string) {
-	if owner == "" {
-		return
-	}
+
+// UpdateConnectivity resolves sparse updates against the catalog and returns the owning device.
+func (c *Client) UpdateConnectivity(id, owner, status string) string {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.connectivity == nil {
-		c.connectivity = map[string]bool{}
+	if owner == "" {
+		owner = c.connectivityOwners[id]
+	} else if id != "" {
+		if c.connectivityOwners == nil {
+			c.connectivityOwners = map[string]string{}
+		}
+		c.connectivityOwners[id] = owner
 	}
-	c.connectivity[owner] = status == "connected"
+	if owner != "" && status != "" {
+		if c.connectivity == nil {
+			c.connectivity = map[string]bool{}
+		}
+		c.connectivity[owner] = status == "connected"
+	}
+	return owner
 }
 func (c *Client) ClearAuthority() error {
 	if c.db == nil {

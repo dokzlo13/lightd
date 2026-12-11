@@ -51,10 +51,11 @@ type Group struct {
 	AllOn     bool     `json:"all_on"`
 }
 type Scene struct {
-	ID      string           `json:"id"`
-	Name    string           `json:"name"`
-	GroupID string           `json:"group_id"`
-	Members map[string]State `json:"members"`
+	ambiguousMembers map[string]bool
+	ID               string           `json:"id"`
+	Name             string           `json:"name"`
+	GroupID          string           `json:"group_id"`
+	Members          map[string]State `json:"members"`
 }
 type Snapshot struct {
 	Lights map[string]State `json:"lights"`

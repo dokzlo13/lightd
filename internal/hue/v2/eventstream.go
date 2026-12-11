@@ -294,7 +294,10 @@ func (e *EventStream) handleRotaryEvent(id string, data map[string]interface{}, 
 
 func (e *EventStream) handleConnectivityEvent(id string, data map[string]interface{}, bus *events.Bus) {
 	status, _ := data["status"].(string)
-	e.v2Client.UpdateConnectivity(ownerID(data), status)
+	owner := e.v2Client.UpdateConnectivity(id, ownerID(data), status)
+	if status == "" {
+		return
+	}
 
 	log.Debug().
 		Str("id", id).
@@ -309,7 +312,7 @@ func (e *EventStream) handleConnectivityEvent(id string, data map[string]interfa
 			"event_id":     eventIdentity(id, "", data),
 			"container_id": data["container_id"],
 			"stream_id":    data["stream_id"],
-			"owner_id":     ownerID(data),
+			"owner_id":     owner,
 			"status":       status,
 		},
 	})
